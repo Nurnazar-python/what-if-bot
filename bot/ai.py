@@ -5,8 +5,8 @@ from typing import Optional
 from freelm import FreeLLM
 from dotenv import load_dotenv
 
-# Load .env file
-load_dotenv(os.path.join(os.path.dirname(__file__), '.env'))
+# Load .env file from project root
+load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
 
 logger = logging.getLogger(__name__)
 
