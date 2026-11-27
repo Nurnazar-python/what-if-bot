@@ -143,20 +143,28 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await update.message.reply_text(f"🎬 Starting video: '{topic}'...")
 
-        # Generate episode.json using LLM + what-if-animation skill schema
-        try:
-            await update.message.reply_text("🧠 Generating episode script...")
-            episode = generate_episode_json(topic, slug, title)
-        except Exception as e:
-            logger.error(f"Episode generation failed: {e}")
-            await update.message.reply_text(f"❌ Failed to generate episode: {e}")
-            return
+        # Check if episode template already exists
+        if dispatcher.episode_exists(slug):
+            await update.message.reply_text(f"📋 Using existing template for '{slug}'...")
+            episode = None  # Will skip push in dispatcher
+        else:
+            # Generate episode.json using LLM + what-if-animation skill schema
+            try:
+                await update.message.reply_text("🧠 Generating episode script...")
+                episode = generate_episode_json(topic, slug, title)
+            except Exception as e:
+                logger.error(f"Episode generation failed: {e}")
+                await update.message.reply_text(f"❌ Failed to generate episode: {e}")
+                return
 
         res = dispatcher.start(slug, topic, title, chat_id, episode_json=episode)
         if res["success"]:
             create_video_task(chat_id, slug, topic, title)
             save_memory(chat_id, f"video_topic_{slug}", topic, category="video", source="generation")
-            await update.message.reply_text("✅ Episode generated + workflow dispatched! I'll update you on progress.")
+            if episode:
+                await update.message.reply_text("✅ Episode generated + workflow dispatched! I'll update you on progress.")
+            else:
+                await update.message.reply_text("✅ Template found + workflow dispatched! I'll update you on progress.")
         else:
             err = res.get("error", "Unknown error")
             await update.message.reply_text(f"❌ Failed: {err}")

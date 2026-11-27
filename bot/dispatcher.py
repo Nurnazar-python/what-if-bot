@@ -27,6 +27,19 @@ export default function Index() {
 """
 
 
+def check_episode_exists(repo: str, slug: str) -> bool:
+    """Check if episode directory exists in repo."""
+    if not GITHUB_TOKEN:
+        return False
+    headers = {"Authorization": f"token {GITHUB_TOKEN}", "Accept": "application/vnd.github+json"}
+    url = f"{GITHUB_API}/repos/{repo}/contents/src/episodes/{slug}"
+    try:
+        resp = requests.get(url, headers=headers, timeout=30)
+        return resp.status_code == 200
+    except Exception:
+        return False
+
+
 def dispatch_workflow(repo: str, event_type: str, client_payload: dict) -> dict:
     """Dispatch a repository_dispatch event to GitHub."""
     if not GITHUB_TOKEN:
@@ -114,10 +127,14 @@ class VideoDispatcher:
         self.repo = repo or os.getenv("GITHUB_REPO", "Nurnazar-python/what-if-animation-bot")
 
     def start(self, slug: str, topic: str, title: str, chat_id: int, episode_json: dict = None) -> dict:
-        """Start video generation workflow. Optionally push episode first."""
+        """Start video generation workflow. Optionally push episode first.
         
-        # If episode provided, push it first
-        if episode_json:
+        If episode already exists in repo, skip push and just dispatch.
+        """
+        # Check if episode already exists
+        if check_episode_exists(self.repo, slug):
+            logger.info(f"Episode {slug} already exists in repo, skipping push")
+        elif episode_json:
             push_result = push_episode(self.repo, slug, episode_json)
             if not push_result["success"]:
                 logger.error(f"Failed to push episode: {push_result.get('error')}")
@@ -140,6 +157,10 @@ class VideoDispatcher:
 
     def check_status(self) -> dict:
         return {"success": True, "note": "Check GitHub Actions manually"}
+
+    def episode_exists(self, slug: str) -> bool:
+        """Check if episode template exists in repo."""
+        return check_episode_exists(self.repo, slug)
 
 
 # Import json
