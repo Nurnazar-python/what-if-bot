@@ -2,9 +2,10 @@
 import os
 import time
 import logging
+from contextlib import asynccontextmanager
 from typing import Optional
 
-from telegram import Update, ReplyKeyboardMarkup
+from telegram import Update
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
@@ -26,22 +27,75 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# FastAPI app for webhooks and health checks
-app = FastAPI()
+# Global bot application
+bot_app = None
 dispatcher = VideoDispatcher()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """FastAPI lifespan: initialize/start bot on startup, stop/shutdown on shutdown."""
+    global bot_app
+    
+    # Startup
+    TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not TOKEN:
+        logger.error("TELEGRAM_BOT_TOKEN not set")
+    else:
+        # Build application
+        bot_app = ApplicationBuilder().token(TOKEN).build()
+        bot_app.add_handler(CommandHandler("start", start))
+        bot_app.add_handler(CommandHandler("status", status))
+        bot_app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
+        
+        # Initialize and start the bot application
+        await bot_app.initialize()
+        await bot_app.start()
+        logger.info("Bot application initialized and started")
+        
+        # Set webhook
+        webhook_url = os.getenv("WEBHOOK_URL")
+        if webhook_url:
+            await bot_app.bot.set_webhook(webhook_url)
+            logger.info(f"Webhook set to {webhook_url}")
+    
+    # Initialize DB
+    try:
+        init_db()
+    except Exception as e:
+        logger.error(f"DB init failed: {e}")
+    
+    yield
+    
+    # Shutdown
+    if bot_app:
+        await bot_app.stop()
+        await bot_app.shutdown()
+        logger.info("Bot application stopped and shut down")
+
+
+# FastAPI app with lifespan
+app = FastAPI(lifespan=lifespan)
+dispatcher = VideoDispatcher()
+
 
 @app.get("/health")
 def health():
     """Health check for UptimeRobot."""
     return {"status": "alive", "time": time.time()}
 
+
 @app.post("/webhook")
 async def webhook(request: Request):
     """Entry point for Telegram webhooks."""
+    global bot_app
+    if not bot_app:
+        return Response(status_code=503, content="Bot not initialized")
     data = await request.json()
     update = Update.de_json(data, bot_app.bot)
     await bot_app.process_update(update)
     return Response(status_code=200)
+
 
 # Telegram Handlers
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -54,6 +108,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     add_message(chat_id, "bot", msg)
     await update.message.reply_text(msg)
+
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle natural language messages."""
@@ -99,7 +154,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else:
                 await update.message.reply_text("No active tasks found.")
                 
-    else: # Default: chat
+    else:  # Default: chat
         history = get_history(chat_id)
         history_str = "\n".join([f"{m['role']}: {m['content']}" for m in history[-5:]])
         
@@ -109,6 +164,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ai_msg, provider = ask_ai_with_provider(prompt, system=system)
         add_message(chat_id, "bot", ai_msg, metadata={"provider": provider})
         await update.message.reply_text(ai_msg)
+
 
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /status command."""
@@ -122,33 +178,24 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         await update.message.reply_text("No active or recent video tasks found.")
 
-# Setup bot application
-TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-if not TOKEN:
-    logger.error("TELEGRAM_BOT_TOKEN not set")
-    bot_app = None
-else:
-    bot_app = ApplicationBuilder().token(TOKEN).build()
-    bot_app.add_handler(CommandHandler("start", start))
-    bot_app.add_handler(CommandHandler("status", status))
-    bot_app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
 
 if __name__ == "__main__":
-    # Initialize DB
-    try:
-        init_db()
-    except Exception as e:
-        logger.error(f"DB init failed: {e}")
+    # For local testing with polling
+    TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not TOKEN:
+        logger.error("TELEGRAM_BOT_TOKEN not set")
+    else:
+        # Build a separate app for polling
+        polling_app = ApplicationBuilder().token(TOKEN).build()
+        polling_app.add_handler(CommandHandler("start", start))
+        polling_app.add_handler(CommandHandler("status", status))
+        polling_app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
         
-    # Start bot
-    if bot_app:
-        # Note: In production on Railway, we use Webhooks. For local test, use polling.
-        if os.getenv("RAILWAY_ENVIRONMENT"):
-            # Setup Webhook in Railway
-            PORT = int(os.getenv("PORT", 8080))
-            DOMAIN = os.getenv("RAILWAY_STATIC_URL", "localhost")
-            # bot_app.run_webhook(...) handled via FastAPI entry point in Railway
-            uvicorn.run(app, host="0.0.0.0", port=PORT)
-        else:
-            logger.info("Starting bot polling...")
-            bot_app.run_polling()
+        # Initialize DB
+        try:
+            init_db()
+        except Exception as e:
+            logger.error(f"DB init failed: {e}")
+        
+        logger.info("Starting bot polling...")
+        polling_app.run_polling()
