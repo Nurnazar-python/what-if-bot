@@ -93,26 +93,22 @@ def push_file_to_github(repo: str, path: str, content: str, message: str = "Add 
         return {"success": False, "error": str(e)}
 
 
-def push_episode(repo: str, slug: str, episode_json: dict, shots_tsx: str = None, index_tsx: str = None) -> dict:
-    """Push complete episode directory to what-if-animation-bot repo."""
+def push_full_episode(repo: str, slug: str, episode_files: dict) -> dict:
+    """Push all 5 episode files to what-if-animation-bot repo."""
     base_path = f"src/episodes/{slug}"
     results = []
     
-    # Push episode.json
-    r1 = push_file_to_github(repo, f"{base_path}/episode.json", json.dumps(episode_json, indent=2, ensure_ascii=False), f"Add episode {slug}")
-    results.append(("episode.json", r1))
+    files_to_push = [
+        ("episode.json", json.dumps(episode_files["episode_json"], indent=2, ensure_ascii=False)),
+        ("shots.tsx", episode_files["shots_tsx"]),
+        ("index.tsx", episode_files["index_tsx"]),
+        ("timeline.json", json.dumps(episode_files["timeline_json"], indent=2)),
+        ("words.json", json.dumps(episode_files["words_json"], indent=2)),
+    ]
     
-    # Push shots.tsx (template or custom)
-    shots_content = shots_tsx or SHOTS_TSX_TEMPLATE
-    r2 = push_file_to_github(repo, f"{base_path}/shots.tsx", shots_content, f"Add shots {slug}")
-    results.append(("shots.tsx", r2))
-    
-    # Push index.tsx
-    index_content = index_tsx or INDEX_TSX_TEMPLATE.format(id=episode_json.get("id", slug.replace("-", "").title()))
-    r3 = push_file_to_github(repo, f"{base_path}/index.tsx", index_content, f"Add index {slug}")
-    results.append(("index.tsx", r3))
-    
-    # Push to episodes index - need to add import. Skipped for simplicity; user can add manually.
+    for filename, content in files_to_push:
+        r = push_file_to_github(repo, f"{base_path}/{filename}", content, f"Add {filename} for {slug}")
+        results.append((filename, r))
     
     failed = [name for name, r in results if not r["success"]]
     if failed:
@@ -126,7 +122,7 @@ class VideoDispatcher:
     def __init__(self, repo: str = None):
         self.repo = repo or os.getenv("GITHUB_REPO", "Nurnazar-python/what-if-animation-bot")
 
-    def start(self, slug: str, topic: str, title: str, chat_id: int, episode_json: dict = None) -> dict:
+    def start(self, slug: str, topic: str, title: str, chat_id: int, episode_files: dict = None) -> dict:
         """Start video generation workflow. Optionally push episode first.
         
         If episode already exists in repo, skip push and just dispatch.
@@ -134,8 +130,8 @@ class VideoDispatcher:
         # Check if episode already exists
         if check_episode_exists(self.repo, slug):
             logger.info(f"Episode {slug} already exists in repo, skipping push")
-        elif episode_json:
-            push_result = push_episode(self.repo, slug, episode_json)
+        elif episode_files:
+            push_result = push_full_episode(self.repo, slug, episode_files)
             if not push_result["success"]:
                 logger.error(f"Failed to push episode: {push_result.get('error')}")
                 return {"success": False, "error": push_result.get("error"), "push_details": push_result.get("details")}

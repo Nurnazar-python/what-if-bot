@@ -18,7 +18,7 @@ from .ai import ask_ai, ask_ai_with_provider
 from .memory_supabase import init_db, add_message, get_history, create_video_task, get_latest_task, save_memory, get_memories, build_memory_context, get_memories as get_memories_list
 from .intent import classify_intent
 from .dispatcher import VideoDispatcher
-from .episode_generator import generate_episode_json
+from .episode_generator import generate_full_episode
 
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
@@ -146,23 +146,23 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Check if episode template already exists
         if dispatcher.episode_exists(slug):
             await update.message.reply_text(f"📋 Using existing template for '{slug}'...")
-            episode = None  # Will skip push in dispatcher
+            episode_files = None
         else:
-            # Generate episode.json using LLM + what-if-animation skill schema
+            # Generate full episode (all 5 files) using LLM
             try:
-                await update.message.reply_text("🧠 Generating episode script...")
-                episode = generate_episode_json(topic, slug, title)
+                await update.message.reply_text("🧠 Generating complete episode (script + shots + timeline)...")
+                episode_files = generate_full_episode(topic, slug, title)
             except Exception as e:
                 logger.error(f"Episode generation failed: {e}")
                 await update.message.reply_text(f"❌ Failed to generate episode: {e}")
                 return
 
-        res = dispatcher.start(slug, topic, title, chat_id, episode_json=episode)
+        res = dispatcher.start(slug, topic, title, chat_id, episode_files=episode_files)
         if res["success"]:
             create_video_task(chat_id, slug, topic, title)
             save_memory(chat_id, f"video_topic_{slug}", topic, category="video", source="generation")
-            if episode:
-                await update.message.reply_text("✅ Episode generated + workflow dispatched! I'll update you on progress.")
+            if episode_files:
+                await update.message.reply_text("✅ Full episode generated + workflow dispatched! I'll update you on progress.")
             else:
                 await update.message.reply_text("✅ Template found + workflow dispatched! I'll update you on progress.")
         else:
