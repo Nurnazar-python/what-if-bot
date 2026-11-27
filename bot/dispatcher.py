@@ -94,8 +94,9 @@ def push_file_to_github(repo: str, path: str, content: str, message: str = "Add 
 
 
 def push_full_episode(repo: str, slug: str, episode_files: dict) -> dict:
-    """Push all 5 episode files to what-if-animation-bot repo."""
+    """Push all 5 episode files to what-if-animation-bot repo + update index.ts registry."""
     base_path = f"src/episodes/{slug}"
+    episode_id = episode_files["episode_json"].get("id", slug.replace("-", "").title())
     results = []
     
     files_to_push = [
@@ -109,6 +110,19 @@ def push_full_episode(repo: str, slug: str, episode_files: dict) -> dict:
     for filename, content in files_to_push:
         r = push_file_to_github(repo, f"{base_path}/{filename}", content, f"Add {filename} for {slug}")
         results.append((filename, r))
+    
+    # Update src/episodes/index.ts registry
+    import_var = episode_id[0].lower() + episode_id[1:]  # GravityReversed -> gravityReversed
+    index_ts = f"""// The registry: add each new episode here (one import, one entry).
+import {{ rewind }} from './rewind';
+import {{ copyPaste }} from './copy-paste';
+import {{ gravityReversed }} from './gravity-reversed';
+import {{ {import_var} }} from './{slug}';
+
+export const EPISODES = [rewind, copyPaste, gravityReversed, {import_var}];
+"""
+    r = push_file_to_github(repo, "src/episodes/index.ts", index_ts, f"Add {episode_id} to registry")
+    results.append(("index.ts", r))
     
     failed = [name for name, r in results if not r["success"]]
     if failed:
