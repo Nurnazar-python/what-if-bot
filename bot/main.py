@@ -197,22 +197,19 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 if __name__ == "__main__":
     # For local testing with polling ONLY - skip if running in Railway/webhook mode
-    # Railway sets these environment variables
-    is_railway = bool(
-        os.getenv("RAILWAY_ENVIRONMENT")
-        or os.getenv("WEBHOOK_URL")
-        or os.getenv("RAILWAY_STATIC_URL")
-        or os.getenv("RAILWAY_SERVICE_NAME")
-        or os.getenv("RAILWAY_PROJECT_NAME")
-        or (os.getenv("PORT") and os.getenv("RAILWAY_ENVIRONMENT") is not None)
-    )
-    # Also check if we're in a container (Railway runs in containers)
-    if not is_railway:
-        # Check if running in Railway container by checking for typical Railway paths
-        is_railway = os.path.exists("/app") and os.getenv("PORT") is not None
+    # Check for webhook mode indicators
+    webhook_url = os.getenv("WEBHOOK_URL")
+    railway_env = os.getenv("RAILWAY_ENVIRONMENT")
+    port = os.getenv("PORT")
     
-    if is_railway:
-        logger.info("Railway/webhook environment detected - skipping polling (webhook mode active)")
+    # We're in webhook mode if:
+    # 1. WEBHOOK_URL is explicitly set (production webhook)
+    # 2. Running in Railway (RAILWAY_ENVIRONMENT set)
+    # 3. Running in container with PORT (Railway sets PORT)
+    is_webhook_mode = bool(webhook_url or railway_env or (port and os.path.exists("/app")))
+    
+    if is_webhook_mode:
+        logger.info(f"Webhook mode detected (WEBHOOK_URL={bool(webhook_url)}, RAILWAY_ENV={bool(railway_env)}, PORT={port}) - skipping polling")
     else:
         # For local testing with polling
         TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
