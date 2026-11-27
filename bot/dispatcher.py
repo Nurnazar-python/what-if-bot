@@ -12,18 +12,18 @@ GITHUB_TOKEN = os.getenv("GITHUB_TOKEN") or os.getenv("BOT_GITHUB_PAT")
 
 # Shots template - minimal React component to avoid missing shots.tsx
 SHOTS_TSX_TEMPLATE = """// Auto-generated shot list
-import {React} from 'react';
-export const shots = {};
-export default function Shot() { return null; }
+import {{React}} from 'react';
+export const shots = {{}};
+export default function Shot() {{ return null; }}
 """
 
 INDEX_TSX_TEMPLATE = """// Auto-generated episode
-import {Composition} from 'remotion';
+import {{Composition}} from 'remotion';
 import Shot from './shots';
 export const id = '{id}';
-export default function Index() {
+export default function Index() {{
   return <Composition id="{id}" component={Shot} durationInFrames={560} fps={30} width={1920} height={1080} />;
-}
+}}
 """
 
 
