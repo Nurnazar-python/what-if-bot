@@ -1,9 +1,7 @@
-"""Telegram bot handlers and main entry point."""
+"""Telegram bot - polling only, no webhook, no FastAPI."""
 import os
-import time
 import logging
-from contextlib import asynccontextmanager
-from typing import Optional
+from contextlib import contextmanager
 
 from telegram import Update
 from telegram.ext import (
@@ -13,8 +11,6 @@ from telegram.ext import (
     ContextTypes,
     filters,
 )
-from fastapi import FastAPI, Request, Response
-import uvicorn
 
 from .ai import ask_ai, ask_ai_with_provider
 from .memory import init_db, add_message, get_history, create_video_task, get_latest_task
@@ -27,206 +23,114 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Global bot application
-bot_app = None
 dispatcher = VideoDispatcher()
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """FastAPI lifespan: initialize/start bot on startup, stop/shutdown on shutdown."""
-    global bot_app
-    
-    # Startup
-    TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-    if not TOKEN:
-        logger.error("TELEGRAM_BOT_TOKEN not set")
-    else:
-        # Build application
-        bot_app = ApplicationBuilder().token(TOKEN).build()
-        bot_app.add_handler(CommandHandler("start", start))
-        bot_app.add_handler(CommandHandler("status", status))
-        bot_app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
-        
-        # Initialize and start the bot application
-        await bot_app.initialize()
-        await bot_app.start()
-        logger.info("Bot application initialized and started")
-        
-        # Set webhook
-        webhook_url = os.getenv("WEBHOOK_URL")
-        if webhook_url:
-            await bot_app.bot.set_webhook(webhook_url)
-            logger.info(f"Webhook set to {webhook_url}")
-    
-    # Initialize DB
-    try:
-        init_db()
-    except Exception as e:
-        logger.error(f"DB init failed: {e}")
-    
-    yield
-    
-    # Shutdown
-    if bot_app:
-        await bot_app.stop()
-        await bot_app.shutdown()
-        logger.info("Bot application stopped and shut down")
-
-
-# FastAPI app with lifespan
-app = FastAPI(lifespan=lifespan)
-dispatcher = VideoDispatcher()
-
-
-@app.get("/health")
-def health():
-    """Health check for UptimeRobot."""
-    return {"status": "alive", "time": time.time()}
-
-
-@app.post("/webhook")
-async def webhook(request: Request):
-    """Entry point for Telegram webhooks."""
-    global bot_app
-    if not bot_app:
-        return Response(status_code=503, content="Bot not initialized")
-    data = await request.json()
-    update = Update.de_json(data, bot_app.bot)
-    await bot_app.process_update(update)
-    return Response(status_code=200)
-
-
-# Telegram Handlers
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle /start command with AI-generated greeting."""
+    """Handle /start - AI-generated greeting with fallback."""
     chat_id = update.effective_chat.id
-    user_name = update.effective_user.first_name
-    
-    # Get conversation history to personalize
-    history = get_history(chat_id)
-    is_returning = len(history) > 0
-    
-    if is_returning:
-        # Returning user - ask AI to generate a personalized welcome back
-        prompt = f"User {user_name} is starting the bot again. They've talked before. Give a brief, friendly, varied welcome back message (1-2 sentences). Mention you remember them. Be creative and different each time."
-        system = "You are a What-If Animation Agent. Be brief, warm, and varied."
-    else:
-        # New user - ask AI to generate a fresh welcome
-        prompt = f"New user {user_name} just started the bot. Give a brief, exciting welcome introducing yourself as a What-If Animation Agent who can create videos from their ideas. 2-3 sentences max. Be creative and different each time."
-        system = "You are a What-If Animation Agent. Be exciting, brief, and varied."
-    
+    user_name = update.effective_user.first_name or "there"
+    logger.info(f"Message from {user_name} ({chat_id}): /start")
+
     try:
-        msg = ask_ai(prompt, system=system)
+        msg = ask_ai(
+            "Greet the user warmly in 1-2 sentences and explain this bot creates 'What If' animation videos from their ideas.",
+            system="You are a What-If Animation Agent. Be warm and brief."
+        )
     except Exception:
-        # Fallback if AI fails
-        msg = f"Hello {user_name}! I'm your What-If Animation Agent. Ready to turn your 'what if' ideas into videos?"
-    
+        msg = f"Hello {user_name}! I'm your What-If Animation Agent. Tell me a 'What if...' idea and I'll make a video."
+
     add_message(chat_id, "bot", msg)
     await update.message.reply_text(msg)
 
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle natural language messages."""
+    """Handle all text messages."""
     chat_id = update.effective_chat.id
+    user_name = update.effective_user.first_name or "there"
     text = update.message.text
-    
-    # Store user message
+    logger.info(f"Message from {user_name} ({chat_id}): {text[:80]}")
+
     add_message(chat_id, "user", text)
-    
-    # Send typing action
     await context.bot.send_chat_action(chat_id=chat_id, action="typing")
-    
-    # Classify intent
+
     intent_data = classify_intent(text)
     intent = intent_data.get("intent", "chat")
-    
+
     if intent == "generate":
         topic = intent_data.get("topic")
         slug = intent_data.get("slug")
         title = intent_data.get("title")
-        
-        await update.message.reply_text(f"🎬 That sounds like a great idea! Starting video generation for: '{topic}'...")
-        
-        # Dispatch to GitHub
+
+        await update.message.reply_text(f"🎬 Starting video: '{topic}'...")
+
         res = dispatcher.start(slug, topic, title, chat_id)
         if res["success"]:
             create_video_task(chat_id, slug, topic, title)
-            await update.message.reply_text("✅ Workflow dispatched! I'll keep you updated on the progress.")
+            await update.message.reply_text("✅ Workflow dispatched! I'll update you on progress.")
         else:
             err = res.get("error", "Unknown error")
-            await update.message.reply_text(f"❌ Failed to start generation: {err}")
-            
+            await update.message.reply_text(f"❌ Failed: {err}")
+
     elif intent == "control":
         action = intent_data.get("action")
         if action == "cancel":
-            await update.message.reply_text("🛑 Cancelling the current operation...")
-            # Note: Implement actual GitHub Action cancellation if needed
+            await update.message.reply_text("🛑 Cancelling...")
         elif action == "status":
             task = get_latest_task(chat_id)
             if task:
-                status_msg = f"📺 Latest Task: {task['topic']}\nStatus: {task['status']}\nUpdated: {task['updated_at']}"
-                await update.message.reply_text(status_msg)
+                await update.message.reply_text(f"📺 {task['topic']}\nStatus: {task['status']}")
             else:
-                await update.message.reply_text("No active tasks found.")
-                
-    else:  # Default: chat
+                await update.message.reply_text("No active tasks.")
+
+    else:
         history = get_history(chat_id)
         history_str = "\n".join([f"{m['role']}: {m['content']}" for m in history[-5:]])
-        
+
         prompt = f"Previous conversation:\n{history_str}\n\nUser: {text}\nBot:"
-        system = "You are a helpful and creative What-If Animation Agent. You help the user brainstorm ideas for videos and control the video generation bot."
-        
-        ai_msg, provider = ask_ai_with_provider(prompt, system=system)
+        system = "You are a helpful What-If Animation Agent. Help brainstorm video ideas."
+
+        try:
+            ai_msg, provider = ask_ai_with_provider(prompt, system=system)
+        except Exception:
+            ai_msg = "I'm having trouble thinking right now. Try again?"
+            provider = "fallback"
+
         add_message(chat_id, "bot", ai_msg, metadata={"provider": provider})
         await update.message.reply_text(ai_msg)
 
 
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle /status command."""
     chat_id = update.effective_chat.id
     task = get_latest_task(chat_id)
     if task:
-        msg = f"📺 Status for: {task['topic']}\n" \
-              f"Current phase: {task['status']}\n" \
-              f"Last updated: {task['updated_at']}"
-        await update.message.reply_text(msg)
+        await update.message.reply_text(f"📺 {task['topic']}\nStatus: {task['status']}")
     else:
-        await update.message.reply_text("No active or recent video tasks found.")
+        await update.message.reply_text("No active tasks.")
+
+
+def main():
+    """Entry point - always polling."""
+    logger.info("Bot starting...")
+
+    TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not TOKEN:
+        logger.error("TELEGRAM_BOT_TOKEN not set")
+        return
+
+    try:
+        init_db()
+    except Exception as e:
+        logger.error(f"DB init failed: {e}")
+
+    app = ApplicationBuilder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("status", status))
+    app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
+
+    logger.info("Bot running - polling for updates...")
+    app.run_polling()
 
 
 if __name__ == "__main__":
-    # For local testing with polling ONLY - skip if running in Railway/webhook mode
-    # Check for webhook mode indicators
-    webhook_url = os.getenv("WEBHOOK_URL")
-    railway_env = os.getenv("RAILWAY_ENVIRONMENT")
-    port = os.getenv("PORT")
-    
-    # We're in webhook mode if:
-    # 1. WEBHOOK_URL is explicitly set (production webhook)
-    # 2. Running in Railway (RAILWAY_ENVIRONMENT set)
-    # 3. Running in container with PORT (Railway sets PORT)
-    is_webhook_mode = bool(webhook_url or railway_env or (port and os.path.exists("/app")))
-    
-    if is_webhook_mode:
-        logger.info(f"Webhook mode detected (WEBHOOK_URL={bool(webhook_url)}, RAILWAY_ENV={bool(railway_env)}, PORT={port}) - skipping polling")
-    else:
-        # For local testing with polling
-        TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-        if not TOKEN:
-            logger.error("TELEGRAM_BOT_TOKEN not set")
-        else:
-            # Build a separate app for polling
-            polling_app = ApplicationBuilder().token(TOKEN).build()
-            polling_app.add_handler(CommandHandler("start", start))
-            polling_app.add_handler(CommandHandler("status", status))
-            polling_app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
-            
-            # Initialize DB
-            try:
-                init_db()
-            except Exception as e:
-                logger.error(f"DB init failed: {e}")
-            
-            logger.info("Starting bot polling (local mode)...")
-            polling_app.run_polling()
+    main()
