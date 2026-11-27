@@ -22,7 +22,7 @@ import {{Composition}} from 'remotion';
 import Shot from './shots';
 export const id = '{id}';
 export default function Index() {{
-  return <Composition id="{id}" component={Shot} durationInFrames={560} fps={30} width={1920} height={1080} />;
+  return <Composition id="{id}" component={{Shot}} durationInFrames={{560}} fps={{30}} width={{1920}} height={{1080}} />;
 }}
 """
 
