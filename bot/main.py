@@ -196,22 +196,29 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 if __name__ == "__main__":
-    # For local testing with polling
-    TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-    if not TOKEN:
-        logger.error("TELEGRAM_BOT_TOKEN not set")
+    # For local testing with polling ONLY - skip if running in Railway/webhook mode
+    # Railway sets RAILWAY_ENVIRONMENT, PORT, and WEBHOOK_URL
+    is_railway = bool(os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("WEBHOOK_URL"))
+    
+    if is_railway:
+        logger.info("Railway/webhook environment detected - skipping polling (webhook mode active)")
     else:
-        # Build a separate app for polling
-        polling_app = ApplicationBuilder().token(TOKEN).build()
-        polling_app.add_handler(CommandHandler("start", start))
-        polling_app.add_handler(CommandHandler("status", status))
-        polling_app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
-        
-        # Initialize DB
-        try:
-            init_db()
-        except Exception as e:
-            logger.error(f"DB init failed: {e}")
-        
-        logger.info("Starting bot polling...")
-        polling_app.run_polling()
+        # For local testing with polling
+        TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+        if not TOKEN:
+            logger.error("TELEGRAM_BOT_TOKEN not set")
+        else:
+            # Build a separate app for polling
+            polling_app = ApplicationBuilder().token(TOKEN).build()
+            polling_app.add_handler(CommandHandler("start", start))
+            polling_app.add_handler(CommandHandler("status", status))
+            polling_app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
+            
+            # Initialize DB
+            try:
+                init_db()
+            except Exception as e:
+                logger.error(f"DB init failed: {e}")
+            
+            logger.info("Starting bot polling (local mode)...")
+            polling_app.run_polling()
