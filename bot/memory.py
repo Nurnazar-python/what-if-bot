@@ -1,4 +1,4 @@
-"""PostgreSQL conversation memory for the Telegram bot."""
+"""PostgreSQL conversation memory for the Telegram bot (optional)."""
 import os
 import json
 import logging
@@ -12,15 +12,28 @@ from psycopg2.pool import SimpleConnectionPool
 logger = logging.getLogger(__name__)
 
 _pool: Optional[SimpleConnectionPool] = None
+_db_enabled: bool = False
 
 
-def get_pool() -> SimpleConnectionPool:
-    """Get or create connection pool."""
+def _check_db() -> bool:
+    """Check if database is configured and enabled."""
+    global _db_enabled
+    if _db_enabled:
+        return True
+    db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        return False
+    _db_enabled = True
+    return True
+
+
+def get_pool() -> Optional[SimpleConnectionPool]:
+    """Get or create connection pool. Returns None if DB not configured."""
     global _pool
+    if not _check_db():
+        return None
     if _pool is None:
         db_url = os.getenv("DATABASE_URL")
-        if not db_url:
-            raise RuntimeError("DATABASE_URL not set")
         _pool = SimpleConnectionPool(1, 5, db_url)
         logger.info("Database pool created")
     return _pool
@@ -28,8 +41,11 @@ def get_pool() -> SimpleConnectionPool:
 
 @contextmanager
 def get_conn():
-    """Context manager for database connections."""
+    """Context manager for database connections. Yields None if DB not configured."""
     pool = get_pool()
+    if pool is None:
+        yield None
+        return
     conn = pool.getconn()
     try:
         yield conn
@@ -42,7 +58,10 @@ def get_conn():
 
 
 def init_db() -> None:
-    """Initialize database tables."""
+    """Initialize database tables. No-op if DB not configured."""
+    if not _check_db():
+        logger.info("DATABASE_URL not set - running without database")
+        return
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
@@ -79,7 +98,9 @@ def init_db() -> None:
 
 
 def add_message(chat_id: int, role: str, content: str, metadata: Dict = None) -> None:
-    """Store a message in conversation history."""
+    """Store a message in conversation history. No-op if DB not configured."""
+    if not _check_db():
+        return
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -90,7 +111,9 @@ def add_message(chat_id: int, role: str, content: str, metadata: Dict = None) ->
 
 
 def get_history(chat_id: int, limit: int = 20) -> List[Dict[str, Any]]:
-    """Retrieve recent conversation history."""
+    """Retrieve recent conversation history. Returns empty list if DB not configured."""
+    if not _check_db():
+        return []
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -107,8 +130,10 @@ def get_history(chat_id: int, limit: int = 20) -> List[Dict[str, Any]]:
     ]
 
 
-def create_video_task(chat_id: int, slug: str, topic: str, title: str = None) -> int:
-    """Create a new video generation task record."""
+def create_video_task(chat_id: int, slug: str, topic: str, title: str = None) -> Optional[int]:
+    """Create a new video generation task record. Returns None if DB not configured."""
+    if not _check_db():
+        return None
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -122,8 +147,8 @@ def create_video_task(chat_id: int, slug: str, topic: str, title: str = None) ->
 
 
 def update_video_task(task_id: int, **fields) -> None:
-    """Update video task fields."""
-    if not fields:
+    """Update video task fields. No-op if DB not configured."""
+    if not _check_db() or not fields:
         return
     set_clause = ", ".join(f"{k} = %s" for k in fields)
     values = list(fields.values()) + [task_id]
@@ -137,7 +162,9 @@ def update_video_task(task_id: int, **fields) -> None:
 
 
 def get_video_task(task_id: int) -> Optional[Dict]:
-    """Get video task by ID."""
+    """Get video task by ID. Returns None if DB not configured."""
+    if not _check_db():
+        return None
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -157,7 +184,9 @@ def get_video_task(task_id: int) -> Optional[Dict]:
 
 
 def get_latest_task(chat_id: int) -> Optional[Dict]:
-    """Get most recent video task for a chat."""
+    """Get most recent video task for a chat. Returns None if DB not configured."""
+    if not _check_db():
+        return None
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
