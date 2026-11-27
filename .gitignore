@@ -1,5 +1,6 @@
 .env
 __pycache__/
+bot/__pycache__/
 *.pyc
 *.pyo
 *.pyd

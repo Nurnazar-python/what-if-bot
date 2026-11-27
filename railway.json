@@ -1,6 +1,6 @@
 {
   "build": {
-    "dockerfilePath": "bot/Dockerfile"
+    "dockerfilePath": "Dockerfile"
   },
   "deploy": {
     "startCommand": "python -m bot.main",
