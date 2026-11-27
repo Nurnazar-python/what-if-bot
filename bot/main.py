@@ -99,12 +99,28 @@ async def webhook(request: Request):
 
 # Telegram Handlers
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle /start command."""
+    """Handle /start command with AI-generated greeting."""
     chat_id = update.effective_chat.id
     user_name = update.effective_user.first_name
-    msg = f"Hello {user_name}! I am your What-If Animation Agent.\n\n" \
-          f"You can talk to me about anything, or ask me to create a video.\n" \
-          f"Example: 'Hey, can you make a video about what if we lived on Mars?'"
+    
+    # Get conversation history to personalize
+    history = get_history(chat_id)
+    is_returning = len(history) > 0
+    
+    if is_returning:
+        # Returning user - ask AI to generate a personalized welcome back
+        prompt = f"User {user_name} is starting the bot again. They've talked before. Give a brief, friendly, varied welcome back message (1-2 sentences). Mention you remember them. Be creative and different each time."
+        system = "You are a What-If Animation Agent. Be brief, warm, and varied."
+    else:
+        # New user - ask AI to generate a fresh welcome
+        prompt = f"New user {user_name} just started the bot. Give a brief, exciting welcome introducing yourself as a What-If Animation Agent who can create videos from their ideas. 2-3 sentences max. Be creative and different each time."
+        system = "You are a What-If Animation Agent. Be exciting, brief, and varied."
+    
+    try:
+        msg = ask_ai(prompt, system=system)
+    except Exception:
+        # Fallback if AI fails
+        msg = f"Hello {user_name}! I'm your What-If Animation Agent. Ready to turn your 'what if' ideas into videos?"
     
     add_message(chat_id, "bot", msg)
     await update.message.reply_text(msg)
