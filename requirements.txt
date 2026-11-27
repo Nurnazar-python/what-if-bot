@@ -6,7 +6,6 @@ openai-whisper
 stable-ts
 numpy
 Pillow
-stable-whisper
 
 # Bot & AI
 python-telegram-bot==21.4
