@@ -18,6 +18,7 @@ from .ai import ask_ai, ask_ai_with_provider
 from .memory_supabase import init_db, add_message, get_history, create_video_task, get_latest_task, save_memory, get_memories, build_memory_context, get_memories as get_memories_list
 from .intent import classify_intent
 from .dispatcher import VideoDispatcher
+from .episode_generator import generate_episode_json
 
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
@@ -142,11 +143,20 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await update.message.reply_text(f"🎬 Starting video: '{topic}'...")
 
-        res = dispatcher.start(slug, topic, title, chat_id)
+        # Generate episode.json using LLM + what-if-animation skill schema
+        try:
+            await update.message.reply_text("🧠 Generating episode script...")
+            episode = generate_episode_json(topic, slug, title)
+        except Exception as e:
+            logger.error(f"Episode generation failed: {e}")
+            await update.message.reply_text(f"❌ Failed to generate episode: {e}")
+            return
+
+        res = dispatcher.start(slug, topic, title, chat_id, episode_json=episode)
         if res["success"]:
             create_video_task(chat_id, slug, topic, title)
             save_memory(chat_id, f"video_topic_{slug}", topic, category="video", source="generation")
-            await update.message.reply_text("✅ Workflow dispatched! I'll update you on progress.")
+            await update.message.reply_text("✅ Episode generated + workflow dispatched! I'll update you on progress.")
         else:
             err = res.get("error", "Unknown error")
             await update.message.reply_text(f"❌ Failed: {err}")
