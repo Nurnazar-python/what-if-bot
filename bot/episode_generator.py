@@ -352,7 +352,7 @@ import { Hero, Study, Desk, Rooftop, Mug, Cat, camT, kf, basePose, poseAt, LOOKS
 const PIP = LOOKS.pipHood;
 
 // Simple reusable shot: Pip in the study. Each is a pure function of its own clock t.
-const SimpleShot: React.FC<ShotProps & { set?: 'study' | 'rooftop'; prop?: 'mug' | 'cat' | 'none' }> = ({ t, set = 'study', prop = 'none' }) => {
+const SimpleShot: React.FC<{ t: number; set?: 'study' | 'rooftop'; prop?: 'mug' | 'cat' | 'none' }> = ({ t, set = 'study', prop = 'none' }) => {
   const pose = poseAt(t, [{ f: 0, p: basePose }]);
   const scale = kf(t, [[0, 0.9], [40, 1.0]]);
   return (
