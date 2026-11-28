@@ -372,6 +372,7 @@ export const {sid}: React.FC<ShotProps> = ({{ t }}) => <SimpleShot t={{t}} />;
     result["shots_tsx"] = shots_tsx
     
     shot_names = ", ".join(shot_ids)
+    export_name = ep["id"][0].lower() + ep["id"][1:]
     index_tsx = f"""import React from 'react';
 import {{ defineEpisode, Timeline, LookDef }} from '../../engine';
 import timeline from './timeline.json';
@@ -382,7 +383,7 @@ const powerLook: LookDef = {{
   jitter: 3,
 }};
 
-export const {ep["id"]} = defineEpisode('{ep["id"]}', {{
+export const {export_name} = defineEpisode('{ep["id"]}', {{
   timeline: timeline as Timeline,
   shots: {{ {shot_names} }},
   looks: {{ power: powerLook }},
