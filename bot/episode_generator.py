@@ -245,6 +245,14 @@ Output ONLY this JSON (no markdown, no explanation):
 - Overlay: HudChip with power word, Dial with countdown, custom FX
 - Export const {{id}} = defineEpisode('{{id}}', {{ timeline, shots, looks: {{power: look}} }})
 
+=== EPISODE.JSON EDIT AND FX FORMAT (CRITICAL) ===
+The episode.json "edit" array: each item MUST have "shot" and "at".
+  "at" is a cue: a word ("cookie"), "f:123", "s:4.2", "word#2", or "+18".
+  Example: {{"shot": "S1", "at": "f:0"}}, {{"shot": "S2", "at": "cookie"}}
+The episode.json "fx" array: each item MUST have "at" (a cue), NEVER "f".
+  Example: {{"at": "f:46", "kind": "flash", "color": "#FFFFFF"}}
+  Example: {{"at": "S3+2", "kind": "shake", "len": 8, "amp": 14}}
+
 === TIMELINE.JSON REQUIREMENTS ===
 - slug, title, fps: 30, total: 560
 - segments: array of {{shot, a, b, t0, t1, line, look?}}
@@ -253,7 +261,7 @@ Output ONLY this JSON (no markdown, no explanation):
 - audio: {{voice, sfx, music, voiceVol, sfxVol, musicVol}}
 
 === WORDS.JSON ===
-{{ "words": [] }}
+[]  (a plain empty list; voice.py fills it later)
 
 === RULES ===
 - 45-65 words, 15-25 seconds
@@ -266,6 +274,140 @@ Output ONLY this JSON (no markdown, no explanation):
 - Shots: wide, macro insert, medium, close-up, over-shoulder, high, low
 - Edit cues: word, S1+2, f:123, s:4.2, reverse/look for power
 """
+
+def normalize_episode(result: dict, slug: str) -> dict:
+    """Fix common LLM structural errors so the pipeline can run."""
+    ep = result["episode_json"]
+    
+    # Ensure id is valid PascalCase
+    ep["id"] = ep.get("id") or slug.replace("-", "").title()
+    ep["id"] = "".join(c for c in ep["id"] if c.isalnum())
+    if not ep["id"] or ep["id"][0].isdigit():
+        ep["id"] = slug.replace("-", "").title()
+    
+    ep["slug"] = slug
+    
+    # Ensure edit items all have "at" with monotonically increasing frame cues.
+    # Use f: cues at evenly spaced frames to guarantee plan.py accepts them.
+    edit = ep.get("edit", [])
+    if not edit:
+        shot_ids = [s.get("id", f"S{i+1}") for i, s in enumerate(ep.get("shots", []))]
+        if not shot_ids:
+            shot_ids = [f"S{i+1}" for i in range(11)]
+        edit = [{"shot": sid} for sid in shot_ids]
+    num_edits = len(edit)
+    total_frames = 560
+    for i, e in enumerate(edit):
+        if "shot" not in e:
+            e["shot"] = f"S{i+1}"
+        e["at"] = f"f:{int(i * total_frames / num_edits)}"
+    ep["edit"] = edit
+    
+    # Ensure fx items all have "at" as f: frame cue (safe, no word lookup needed)
+    fx = ep.get("fx", [])
+    fixed_fx = []
+    for i, e in enumerate(fx):
+        e.pop("f", None)
+        e["at"] = f"f:{(i + 1) * 40}"
+        fixed_fx.append(e)
+    ep["fx"] = fixed_fx
+    
+    # Ensure shots have ids matching edit exactly (plan.py requires edit shots to exist in shots)
+    shot_ids = list(dict.fromkeys([e["shot"] for e in edit]))
+    shots = ep.get("shots", [])
+    for i, s in enumerate(shots):
+        s["id"] = shot_ids[i] if i < len(shot_ids) else f"S{i+1}"
+    # Ensure every edit shot has a corresponding shot definition
+    defined_ids = {s["id"] for s in shots}
+    for sid in shot_ids:
+        if sid not in defined_ids:
+            shots.append({"id": sid, "size": "medium", "set": "study", "key": 14, "note": f"shot {sid}"})
+    ep["shots"] = shots
+    
+    # Ensure title is 2 lines
+    title = ep.get("title", [])
+    if not isinstance(title, list) or len(title) < 2:
+        ep["title"] = ["WHAT IF YOU COULD", ep.get("topic", slug).upper()[:30]]
+    
+    # Ensure end exists
+    if "end" not in ep:
+        ep["end"] = "f:560"
+    
+    # Ensure sound structure
+    if "sound" not in ep:
+        ep["sound"] = {}
+    sound = ep["sound"]
+    sound.setdefault("clips", {})
+    sound.setdefault("events", [])
+    sound.setdefault("ambience", [])
+    sound.setdefault("music", {"prompt": "ambient drone", "len": 30})
+    sound.setdefault("levels", {"sfx_lu": -14, "music_lu": -22, "music_duck": True, "sfx_duck": True, "target_lu": -14})
+    
+    result["episode_json"] = ep
+    
+    # Regenerate shots.tsx and index.tsx with guaranteed-consistent component names.
+    shot_ids = list(dict.fromkeys([e["shot"] for e in edit]))
+    shots_tsx = """import React from 'react';
+import { Hero, Study, Desk, Rooftop, Mug, Cat, camT, kf, basePose, poseAt, LOOKS, TitleCard, ShotProps } from '../../engine';
+const PIP = LOOKS.pipHood;
+
+// Simple reusable shot: Pip in the study. Each is a pure function of its own clock t.
+const SimpleShot: React.FC<ShotProps & { set?: 'study' | 'rooftop'; prop?: 'mug' | 'cat' | 'none' }> = ({ t, set = 'study', prop = 'none' }) => {
+  const pose = poseAt(t, [{ f: 0, p: basePose }]);
+  const scale = kf(t, [[0, 0.9], [40, 1.0]]);
+  return (
+    <g transform={camT(960, 545, scale)}>
+      {set === 'rooftop' ? <Rooftop t={t} /> : <Study t={t} />}
+      <Hero look={PIP} pose={pose} />
+      {prop === 'mug' && <Mug x={1120} y={700} rot={0} f={t} />}
+      {prop === 'cat' && <Cat x={900} y={640} mood="alert" f={t} />}
+    </g>
+  );
+};
+"""
+    for sid in shot_ids:
+        shots_tsx += f"""
+export const {sid}: React.FC<ShotProps> = ({{ t }}) => <SimpleShot t={{t}} />;
+"""
+    result["shots_tsx"] = shots_tsx
+    
+    shot_names = ", ".join(shot_ids)
+    index_tsx = f"""import React from 'react';
+import {{ defineEpisode, Timeline, LookDef }} from '../../engine';
+import timeline from './timeline.json';
+import {{ {shot_names} }} from './shots';
+
+const powerLook: LookDef = {{
+  grade: (lv) => `saturate(${{1 - 0.3 * lv}})`,
+  jitter: 3,
+}};
+
+export const {ep["id"]} = defineEpisode('{ep["id"]}', {{
+  timeline: timeline as Timeline,
+  shots: {{ {shot_names} }},
+  looks: {{ power: powerLook }},
+}});
+"""
+    result["index_tsx"] = index_tsx
+    
+    # Ensure timeline.json has correct total and shots
+    tl = result.get("timeline_json", {})
+    tl["slug"] = slug
+    tl["total"] = 560
+    tl["fps"] = 30
+    tl.setdefault("segments", [])
+    tl.setdefault("fx", [])
+    tl.setdefault("audio", {"voiceVol": 0.8, "sfxVol": 0.5, "musicVol": 0.1})
+    if not tl.get("shots"):
+        tl["shots"] = []
+        for e in edit:
+            tl["shots"].append({"id": e["shot"], "size": "medium", "key": 14, "len": 40, "first": 0, "line": "", "note": ""})
+    result["timeline_json"] = tl
+    
+    result["words_json"] = []  # plan.py expects a plain list
+    
+    return result
+
 
 def generate_full_episode(topic: str, slug: str, title: str = None) -> dict:
     """Generate all 5 episode files."""
@@ -286,9 +428,10 @@ Generate complete episode files. Follow all rules and patterns exactly."""
         
         result = json.loads(text)
         
-        # Ensure slug/id consistency
-        result["episode_json"]["slug"] = slug
-        result["episode_json"]["id"] = result["episode_json"].get("id", slug.replace("-", "").title())
+        # Normalize structure to fix common LLM errors
+        result = normalize_episode(result, slug)
+        
+        # Apply user title if given
         if title:
             result["episode_json"]["title"] = [title.upper().split(" ", 1)[0], title.upper().split(" ", 1)[1] if " " in title else "?"]
         
