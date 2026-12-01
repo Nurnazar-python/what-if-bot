@@ -345,29 +345,85 @@ def normalize_episode(result: dict, slug: str) -> dict:
     
     result["episode_json"] = ep
     
-    # Regenerate shots.tsx and index.tsx with guaranteed-consistent component names.
+    # Generate VARIED shots: 7 distinct templates cycling sets, props, poses and cameras.
+    # Uses only verified engine APIs so it compiles, but each shot looks different.
     shot_ids = list(dict.fromkeys([e["shot"] for e in edit]))
     shots_tsx = """import React from 'react';
-import { Hero, Study, Desk, Rooftop, Mug, Cat, camT, kf, basePose, poseAt, LOOKS, TitleCard, ShotProps } from '../../engine';
+import {
+  Hero, Study, Kitchen, Stairwell, Classroom, Rooftop, Bedroom, Schematic,
+  Mug, Cat, Phone, Cookie, camT, kf, poseAt, faceAt, basePose, LOOKS,
+  TitleCard, HudChip, Dial, Gauge, Tag, Sparkle, Foreground, ShotProps
+} from '../../engine';
 const PIP = LOOKS.pipHood;
 
-// Simple reusable shot: Pip in the study. Each is a pure function of its own clock t.
-const SimpleShot: React.FC<{ t: number; set?: 'study' | 'rooftop'; prop?: 'mug' | 'cat' | 'none' }> = ({ t, set = 'study', prop = 'none' }) => {
-  const pose = poseAt(t, [{ f: 0, p: basePose }]);
-  const scale = kf(t, [[0, 0.9], [40, 1.0]]);
-  return (
-    <g transform={camT(960, 545, scale)}>
-      {set === 'rooftop' ? <Rooftop t={t} /> : <Study t={t} />}
-      <Hero look={PIP} pose={pose} />
-      {prop === 'mug' && <Mug x={1120} y={700} rot={0} f={t} />}
-      {prop === 'cat' && <Cat x={900} y={640} mood="alert" f={t} />}
+// Seven distinct shot templates. Each is a pure function of its own clock t.
+const renders: Array<React.FC<{ t: number }>> = [
+  // 0: study wide - Pip reaches for a mug
+  ({ t }) => (
+    <g transform={camT(980, 545, kf(t, [[0, 0.86], [40, 0.95]]))}>
+      <Study t={t} veil={0.3} />
+      <Hero look={PIP} pose={{ ...poseAt(t, [{ f: 0, p: basePose }, { f: 12, p: { armR: { a: 58, b: 0 } } }, { f: 40, p: { armR: { a: 50, b: -4 } } }]), ...faceAt(t, [[0, 'neutral'], [16, 'shock']]) }} />
+      <Mug x={1120 + kf(t, [[0, 0], [40, 40]])} y={700} rot={kf(t, [[0, 0], [40, 20]])} f={t} />
     </g>
-  );
-};
+  ),
+  // 1: kitchen - mug floats up, phone nearby
+  ({ t }) => (
+    <g transform={camT(960, 520, kf(t, [[0, 1.05], [40, 1.2]]))}>
+      <Kitchen t={t} />
+      <Hero look={PIP} pose={{ ...poseAt(t, [{ f: 0, p: basePose }, { f: 40, p: { armR: { a: 70, b: 10 } } }]), ...faceAt(t, [[0, 'shock']]) }} />
+      <Mug x={980} y={700 - kf(t, [[0, 0], [40, 160]])} rot={0} f={t} />
+      <Phone x={1260} y={640} caller="MUM" f={t} />
+    </g>
+  ),
+  // 2: stairwell - Pip walking, cat on the step
+  ({ t }) => (
+    <g transform={camT(960, 560, kf(t, [[0, 0.9], [40, 1.0]]))}>
+      <Stairwell t={t} />
+      <Hero look={PIP} pose={{ ...poseAt(t, [{ f: 0, p: basePose }, { f: 20, p: { x: 900, armL: { a: 40, b: 0 } } }, { f: 40, p: { x: 1040 } }]), ...faceAt(t, [[0, 'neutral'], [24, 'happy']]) }} />
+      <Cat x={760} y={640} mood="alert" f={t} />
+    </g>
+  ),
+  // 3: rooftop wide - clock, power readout, title card
+  ({ t }) => (
+    <g transform={camT(960, 540, kf(t, [[0, 0.8], [40, 0.88]]))}>
+      <Rooftop t={t} clock />
+      <Hero look={PIP} pose={{ ...poseAt(t, [{ f: 0, p: basePose }]), ...faceAt(t, [[0, 'cool']]) }} />
+      <Dial p={Math.min(1, t / 40)} readout="10.0" />
+      <TitleCard t={t} lines={['WHAT IF YOU COULD', 'FLY?'] as [string, string]} accentT={26} />
+    </g>
+  ),
+  // 4: classroom - Pip at a desk, cookie prop, tag
+  ({ t }) => (
+    <g transform={camT(960, 550, kf(t, [[0, 1.0], [40, 1.15]]))}>
+      <Classroom t={t} />
+      <Hero look={PIP} pose={{ ...poseAt(t, [{ f: 0, p: basePose }, { f: 30, p: { armR: { a: 55, b: -10 } } }]), ...faceAt(t, [[0, 'neutral'], [20, 'smug']]) }} />
+      <Cookie x={1080} y={690} bite={kf(t, [[0, 0], [40, 0.5]])} />
+      <Tag x={980} y={300} t={t} text="?" />
+    </g>
+  ),
+  // 5: bedroom - Pip tired, phone buzzes
+  ({ t }) => (
+    <g transform={camT(940, 500, kf(t, [[0, 0.95], [40, 1.05]]))}>
+      <Bedroom t={t} />
+      <Hero look={PIP} pose={{ ...poseAt(t, [{ f: 0, p: basePose }]), ...faceAt(t, [[0, 'tired'], [22, 'oops']]) }} />
+      <Phone x={1100} y={620} caller="MUM" buzz={kf(t, [[0, 0], [40, 1]])} f={t} />
+    </g>
+  ),
+  // 6: schematic - the science beat, energy gauge, sparkle
+  ({ t }) => (
+    <g transform={camT(960, 540, kf(t, [[0, 0.9], [40, 1.0]]))}>
+      <Schematic t={t} />
+      <Gauge x={960} y={560} p={Math.min(1, t / 40)} label="ENERGY" danger={0.8} />
+      <Sparkle x={1240} y={360} t={t} />
+      <HudChip f={t} label="THAT'S REAL" icon="dot" />
+    </g>
+  ),
+];
+const VShot: React.FC<{ t: number; variant: number }> = ({ t, variant }) => renders[variant % renders.length]({ t });
 """
-    for sid in shot_ids:
+    for i, sid in enumerate(shot_ids):
         shots_tsx += f"""
-export const {sid}: React.FC<ShotProps> = ({{ t }}) => <SimpleShot t={{t}} />;
+export const {sid}: React.FC<ShotProps> = ({{ t }}) => <VShot t={{t}} variant={{{i}}} />;
 """
     result["shots_tsx"] = shots_tsx
     
