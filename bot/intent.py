@@ -1,56 +1,42 @@
-"""Classify user messages into intents (chat, generate, control)."""
+"""AI-driven detection of video creation triggers, title, topic and format."""
 import json
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 from .ai import ask_ai
 
 logger = logging.getLogger(__name__)
 
-INTENT_SYSTEM_PROMPT = """
-You are an intent classifier for a "What If" animation bot.
-Classify the user's message into one of these intents:
-- "chat": Regular conversation, questions, or comments.
-- "generate": The user wants to create a new "What If" video.
-- "control": The user wants to stop, cancel, or check the status of a video.
+SYSTEM = """You are the brain of a Telegram video-creation bot. Analyze the user's message.
 
-If the intent is "generate", extract:
-- "topic": The core "What if..." question.
-- "slug": A URL-friendly short version of the topic (e.g., "gravity-reversed").
-- "title": A catchy title for the video.
+Decide:
+- wants_video: true if the user wants to CREATE a video (any mention of making, generating, creating a video about an idea, "what if", "born as", a story, a short, a YouTube video). false for normal chat, questions, status checks.
+- title: a short catchy video title if the user provided one OR one is clearly implied. null if no title was given.
+- topic: what the video should be about. null if not clear.
+- format: "short" if the user said short / Shorts / TikTok / Reels / vertical / 60-90 seconds. "long" if they said full / long / YouTube video / 9-12 minutes / 16:9. null if not specified.
+- slug: a lowercase kebab-case slug derived from title or topic (max 40 chars). null if no title/topic.
 
-Output valid JSON only.
-Example: {"intent": "generate", "topic": "What if gravity reversed?", "slug": "gravity-reversed", "title": "What If: Gravity Reversed"}
-Example: {"intent": "chat"}
-Example: {"intent": "control", "action": "cancel"}
-"""
+Rules:
+- A title is an explicit name for the video, e.g. "Born as a Cowboy in 1899", "The Last Diner". If the user just says "make a video about X" without naming it, title is null.
+- Do NOT invent a title. Only extract one the user actually gave.
+- Return ONLY valid JSON, no markdown.
 
-def classify_intent(message: str) -> Dict[str, Any]:
-    """Classify user intent using AI."""
-    # Simple keyword shortcuts for speed/cost
-    msg = message.lower().strip()
-    if msg in ["stop", "cancel", "abort"]:
-        return {"intent": "control", "action": "cancel"}
-    if msg in ["status", "progress"]:
-        return {"intent": "control", "action": "status"}
-    if msg.startswith("/what-if ") or msg.startswith("/generate "):
-        topic = message.split(" ", 1)[1]
-        slug = topic.lower().replace(" ", "-")[:50]
-        return {"intent": "generate", "topic": topic, "slug": slug, "title": f"What If: {topic}"}
+Output: {"wants_video": true/false, "title": string|null, "topic": string|null, "format": "short"|"long"|null, "slug": string|null}"""
 
-    # AI Classification for natural language
-    response = ask_ai(message, system=INTENT_SYSTEM_PROMPT)
+
+def detect(message: str) -> Dict[str, Any]:
+    response = ask_ai(message, system=SYSTEM)
+    text = response.strip()
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+        text = text.strip().rstrip("```").strip()
     try:
-        # Clean potential markdown from response
-        clean_json = response.strip()
-        if clean_json.startswith("```json"):
-            clean_json = clean_json[7:-3].strip()
-        elif clean_json.startswith("```"):
-            clean_json = clean_json[3:-3].strip()
-        
-        result = json.loads(clean_json)
-        return result
-    except (json.JSONDecodeError, ValueError) as e:
-        logger.warning(f"Failed to parse intent JSON: {response}")
-        # Default to chat if parsing fails
-        return {"intent": "chat"}
+        result = json.loads(text)
+    except json.JSONDecodeError:
+        logger.warning(f"Intent JSON parse failed: {response[:300]}")
+        result = {"wants_video": False}
+    for key in ("wants_video", "title", "topic", "format", "slug"):
+        result.setdefault(key, None)
+    return result
